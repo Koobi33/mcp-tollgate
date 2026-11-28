@@ -61,4 +61,54 @@ describe('mcp-tollgate CLI (stdio)', () => {
       proc.kill();
     }
   });
+
+  it('exits when the client closes stdin', async () => {
+    const proc = spawn('node', ['dist/cli.js', '--config', 'examples/gateway.yaml'], { stdio: ['pipe', 'ignore', 'ignore'] });
+    await new Promise((r) => setTimeout(r, 500));
+    proc.stdin!.end();
+    const code = await Promise.race([
+      new Promise((r) => proc.on('exit', (c) => r(c))),
+      new Promise((r) => setTimeout(() => r('timeout'), 3000)),
+    ]);
+    if (code === 'timeout') proc.kill();
+    expect(code).not.toBe('timeout');
+  });
+
+  it('rejects HTTP requests with a foreign Host header (DNS rebinding)', async () => {
+    const proc = spawn('node', ['dist/cli.js', '--config', 'examples/gateway.yaml', '--http', '38918'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    await new Promise<void>((resolve) => proc.stderr!.on('data', (d) => String(d).includes('listening') && resolve()));
+    try {
+      const { request } = await import('node:http');
+      const status = await new Promise<number>((resolve, reject) => {
+        const req = request({ host: '127.0.0.1', port: 38918, path: '/mcp', method: 'POST',
+          headers: { host: 'evil.example:38918', 'content-type': 'application/json', accept: 'application/json, text/event-stream' } },
+          (res) => { res.resume(); resolve(res.statusCode!); });
+        req.on('error', reject);
+        req.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'x', version: '0' } } }));
+      });
+      expect(status).toBe(403);
+    } finally {
+      proc.kill();
+    }
+  });
+
+  it('asks for approval over HTTP and runs the tool when approved', async () => {
+    const { ElicitRequestSchema } = await import('@modelcontextprotocol/sdk/types.js');
+    const log = join(mkdtempSync(join(tmpdir(), 'tollgate-')), 'mail.log');
+    const proc = spawn('node', ['dist/cli.js', '--config', 'test/fixtures/approval.yaml', '--http', '38919'], {
+      env: { ...process.env, MAIL_LOG: log }, stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    await new Promise<void>((resolve) => proc.stderr!.on('data', (d) => String(d).includes('listening') && resolve()));
+    try {
+      const client = new Client({ name: 'e2e-http', version: '0' }, { capabilities: { elicitation: {} } });
+      client.setRequestHandler(ElicitRequestSchema, async () => ({ action: 'accept', content: { approve: true } }));
+      await client.connect(new StreamableHTTPClientTransport(new URL('http://localhost:38919/mcp')));
+      const res = await client.callTool({ name: 'mail__send_email', arguments: { to: 'a', subject: 's', body: 'b' } }, undefined, { timeout: 8000 });
+      expect(res.isError).toBeFalsy();
+      expect(existsSync(log)).toBe(true);
+      await client.close();
+    } finally {
+      proc.kill();
+    }
+  });
 });

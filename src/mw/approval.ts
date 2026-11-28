@@ -23,7 +23,7 @@ export function approvalMiddleware(): Middleware {
             required: ['approve'],
           },
         },
-        { timeout: APPROVAL_TIMEOUT_MS, signal: ctx.signal },
+        { timeout: APPROVAL_TIMEOUT_MS, signal: ctx.signal, relatedRequestId: ctx.requestId },
       );
       if (res.action === 'accept' && res.content?.approve === true) return next();
       return deny(`the user did not approve ${ctx.tool.name}. The call was not made.`);

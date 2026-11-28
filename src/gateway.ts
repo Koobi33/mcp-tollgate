@@ -26,6 +26,7 @@ export function createGateway(cfg: GatewayConfig, upstreams: UpstreamManager, mi
       server,
       meta,
       signal: extra.signal,
+      requestId: extra.requestId,
     });
     return Object.keys(meta).length ? { ...result, _meta: { ...result._meta, [META_KEY]: meta } } : result;
   });

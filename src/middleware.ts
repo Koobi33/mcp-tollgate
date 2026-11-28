@@ -14,10 +14,14 @@ export type CallContext = {
   /** Middlewares write here; copied to result._meta['mcp-tollgate']. */
   meta: Record<string, unknown>;
   signal?: AbortSignal;
+  /** JSON-RPC id of the tools/call request; server-to-client requests made during the call must reference it. */
+  requestId?: string | number;
 };
 
 export type Next = () => Promise<CallToolResult>;
 export type Middleware = (ctx: CallContext, next: Next) => Promise<CallToolResult>;
+/** A middleware that keeps per-session state and must be told when a session ends. */
+export type SessionMiddleware = Middleware & { forget(sessionId: string): void };
 
 export function compose(
   mws: Middleware[],

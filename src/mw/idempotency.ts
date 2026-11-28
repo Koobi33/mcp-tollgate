@@ -1,12 +1,13 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { callKey } from '../canonical.js';
-import { refuse, type Middleware } from '../middleware.js';
+import { refuse, type SessionMiddleware } from '../middleware.js';
+import { isUnknownOutcome } from '../upstreams.js';
 import { DEFAULT_MAX_ATTEMPTS } from '../config.js';
 
 type Entry = { at: number; result: Promise<CallToolResult> };
 type SessionState = { calls: Map<string, Entry>; attempts: Map<string, number> };
 
-export function idempotencyMiddleware(opts: { windowMs: number; now?: () => number }): Middleware {
+export function idempotencyMiddleware(opts: { windowMs: number; now?: () => number }): SessionMiddleware {
   const now = opts.now ?? Date.now;
   const sessions = new Map<string, SessionState>();
   const state = (id: string) => {
@@ -15,9 +16,10 @@ export function idempotencyMiddleware(opts: { windowMs: number; now?: () => numb
     return s;
   };
 
-  return async (ctx, next) => {
+  const mw = async (ctx: Parameters<SessionMiddleware>[0], next: Parameters<SessionMiddleware>[1]) => {
     if (!ctx.policy.sideEffect) return next();
     const s = state(ctx.sessionId);
+    for (const [k, e] of s.calls) if (now() - e.at > opts.windowMs) s.calls.delete(k);
     const key = callKey(ctx.tool.name, ctx.args);
     const prev = s.calls.get(key);
     if (prev && now() - prev.at <= opts.windowMs) {
@@ -44,7 +46,13 @@ export function idempotencyMiddleware(opts: { windowMs: number; now?: () => numb
       s.calls.delete(key);
       throw e;
     });
-    if (result.isError && s.calls.get(key) === entry) s.calls.delete(key);
+    if (result.isError && isUnknownOutcome(result)) {
+      // The side effect may have happened: keep the entry so a retry can't run it again.
+      ctx.meta.outcomeUnknown = true;
+    } else if (result.isError && s.calls.get(key) === entry) {
+      s.calls.delete(key);
+    }
     return result;
   };
+  return Object.assign(mw, { forget: (id: string) => void sessions.delete(id) });
 }

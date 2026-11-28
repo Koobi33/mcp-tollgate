@@ -61,3 +61,22 @@ describe('UpstreamManager', () => {
     await m.close();
   });
 });
+
+import { upstreamEnv } from '../src/upstreams.js';
+
+describe('review fixes: upstream env', () => {
+  it('does not pass the whole gateway environment by default', () => {
+    process.env.TOLLGATE_SECRET_TEST = 'shh';
+    const env = upstreamEnv({ name: 'a', transport: 'stdio', command: 'x', env: { A: '1', B: '${TOLLGATE_SECRET_TEST}' } });
+    expect(env.TOLLGATE_SECRET_TEST).toBeUndefined();
+    expect(env.A).toBe('1');
+    expect(env.B).toBe('shh');
+    expect(env.PATH).toBeDefined();
+  });
+
+  it('inherits the full environment only when inheritEnv is set', () => {
+    process.env.TOLLGATE_SECRET_TEST = 'shh';
+    const env = upstreamEnv({ name: 'a', transport: 'stdio', command: 'x', inheritEnv: true });
+    expect(env.TOLLGATE_SECRET_TEST).toBe('shh');
+  });
+});

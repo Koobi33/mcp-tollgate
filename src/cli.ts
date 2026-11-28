@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
-import { loadConfig, type GatewayConfig } from './config.js';
+import { loadConfig, unmatchedPolicies, type GatewayConfig } from './config.js';
 import { createGateway } from './gateway.js';
 import { UpstreamManager } from './upstreams.js';
 import { initTracing } from './tracing.js';
@@ -13,17 +13,17 @@ import { traceMiddleware } from './mw/trace.js';
 import { loopGuardMiddleware } from './mw/loopGuard.js';
 import { approvalMiddleware } from './mw/approval.js';
 import { idempotencyMiddleware } from './mw/idempotency.js';
-import type { Middleware } from './middleware.js';
+import type { Middleware, SessionMiddleware } from './middleware.js';
 
 const err = (m: string) => process.stderr.write(`[mcp-tollgate] ${m}\n`);
+const SESSION_IDLE_MS = 30 * 60_000;
 
-export function buildMiddlewares(cfg: GatewayConfig, tracer: ReturnType<typeof initTracing>['tracer']): Middleware[] {
-  return [
-    traceMiddleware(tracer),
-    loopGuardMiddleware({ repeatThreshold: cfg.limits.loopRepeatThreshold, maxCallsPerSession: cfg.limits.maxCallsPerSession }),
-    approvalMiddleware(),
-    idempotencyMiddleware({ windowMs: cfg.limits.idempotencyWindowMs }),
-  ];
+export function buildMiddlewares(cfg: GatewayConfig, tracer: ReturnType<typeof initTracing>['tracer']) {
+  const loop = loopGuardMiddleware({ repeatThreshold: cfg.limits.loopRepeatThreshold, maxCallsPerSession: cfg.limits.maxCallsPerSession });
+  const idem = idempotencyMiddleware({ windowMs: cfg.limits.idempotencyWindowMs });
+  const stateful: SessionMiddleware[] = [loop, idem];
+  const chain: Middleware[] = [traceMiddleware(tracer), loop, approvalMiddleware(), idem];
+  return { chain, forget: (id: string) => stateful.forEach((m) => m.forget(id)) };
 }
 
 async function readJson(req: IncomingMessage): Promise<unknown> {
@@ -33,9 +33,11 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { config: { type: 'string', short: 'c' }, http: { type: 'string' } } });
+  const { values } = parseArgs({
+    options: { config: { type: 'string', short: 'c' }, http: { type: 'string' }, host: { type: 'string', default: '127.0.0.1' } },
+  });
   if (!values.config) {
-    err('usage: mcp-tollgate --config <gateway.yaml> [--http <port>]');
+    err('usage: mcp-tollgate --config <gateway.yaml> [--http <port> [--host 127.0.0.1]]');
     process.exit(2);
   }
   let cfg: GatewayConfig;
@@ -49,9 +51,14 @@ async function main() {
   const tracing = initTracing(cfg.tracing);
   const upstreams = new UpstreamManager(cfg.upstreams);
   await upstreams.start();
+  const toolNames = (await upstreams.listTools()).map((t) => t.name);
+  for (const k of unmatchedPolicies(cfg, toolNames)) err(`WARNING: policy "${k}" matches no tool, so it protects nothing. Tool names look like "<upstream>__<tool>".`);
   const mws = buildMiddlewares(cfg, tracing.tracer);
 
+  let stopping = false;
   const shutdown = async () => {
+    if (stopping) return;
+    stopping = true;
     await upstreams.close();
     await tracing.shutdown();
     process.exit(0);
@@ -60,14 +67,23 @@ async function main() {
   process.on('SIGTERM', shutdown);
 
   if (!values.http) {
-    const server = createGateway(cfg, upstreams, mws);
+    const server = createGateway(cfg, upstreams, mws.chain);
     server.onclose = () => void shutdown();
+    // The SDK's stdio transport doesn't notice EOF; exit when the client goes away.
+    process.stdin.on('end', () => void shutdown());
+    process.stdin.on('close', () => void shutdown());
     await server.connect(new StdioServerTransport());
     return;
   }
 
-  const sessions = new Map<string, StreamableHTTPServerTransport>();
+  const sessions = new Map<string, { t: StreamableHTTPServerTransport; seen: number }>();
   const port = Number(values.http);
+  const host = values.host!;
+  const allowedHosts = [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`, ...(host === '127.0.0.1' ? [] : [`${host}:${port}`])];
+  setInterval(() => {
+    const now = Date.now();
+    for (const [id, s] of sessions) if (now - s.seen > SESSION_IDLE_MS) void s.t.close();
+  }, 60_000).unref();
   createServer(async (req, res) => {
     try {
       if (!req.url?.startsWith('/mcp')) {
@@ -76,14 +92,22 @@ async function main() {
       }
       const sid = req.headers['mcp-session-id'] as string | undefined;
       const body = req.method === 'POST' ? await readJson(req) : undefined;
-      let transport = sid ? sessions.get(sid) : undefined;
+      const existing = sid ? sessions.get(sid) : undefined;
+      if (existing) existing.seen = Date.now();
+      let transport = existing?.t;
       if (!transport && req.method === 'POST' && isInitializeRequest(body)) {
         const t = new StreamableHTTPServerTransport({
           sessionIdGenerator: randomUUID,
-          onsessioninitialized: (id) => void sessions.set(id, t),
+          onsessioninitialized: (id) => void sessions.set(id, { t, seen: Date.now() }),
+          enableDnsRebindingProtection: true,
+          allowedHosts,
         });
-        t.onclose = () => t.sessionId && sessions.delete(t.sessionId);
-        await createGateway(cfg, upstreams, mws).connect(t);
+        t.onclose = () => {
+          if (!t.sessionId) return;
+          sessions.delete(t.sessionId);
+          mws.forget(t.sessionId);
+        };
+        await createGateway(cfg, upstreams, mws.chain).connect(t);
         transport = t;
       }
       if (!transport) {
@@ -97,7 +121,7 @@ async function main() {
       err(`http error: ${(e as Error).message}`);
       if (!res.headersSent) res.writeHead(500).end();
     }
-  }).listen(port, () => err(`listening on http://localhost:${port}/mcp`));
+  }).listen(port, host, () => err(`listening on http://${host === '127.0.0.1' ? 'localhost' : host}:${port}/mcp`));
 }
 
 main().catch((e) => {

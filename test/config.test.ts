@@ -43,3 +43,29 @@ describe('policyFor', () => {
     expect(policyFor(cfg, 'other__x')).toEqual({});
   });
 });
+
+import { loadConfig, unmatchedPolicies } from '../src/config.js';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+describe('review fixes: config', () => {
+  it('rejects unknown keys such as a misspelled policy flag', () => {
+    expect(() => parseConfig({ ...base, policies: { mail__x: { aproval: true } } })).toThrow(/aproval|Unrecognized/);
+    expect(() => parseConfig({ ...base, polices: {} })).toThrow(/polices|Unrecognized/);
+  });
+
+  it('rejects duplicate upstream names', () => {
+    expect(() => parseConfig({ upstreams: [base.upstreams[0], base.upstreams[0]] })).toThrow(/duplicate/i);
+  });
+
+  it('lists policy keys that match no tool', () => {
+    const cfg = parseConfig({ ...base, policies: { send_email: { sideEffect: true }, 'mail__*': { approval: true } } });
+    expect(unmatchedPolicies(cfg, ['mail__send_email'])).toEqual(['send_email']);
+  });
+
+  it('defaults a stdio upstream cwd to the config file directory', async () => {
+    const dir = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'sub');
+    const cfg = await loadConfig(join(dir, 'gw.yaml'));
+    expect(cfg.upstreams[0]).toMatchObject({ cwd: dir });
+  });
+});

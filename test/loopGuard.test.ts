@@ -40,3 +40,12 @@ describe('loopGuardMiddleware', () => {
     expect((await mw(makeCtx({ sessionId: 's2' }), ok)).isError).toBeFalsy();
   });
 });
+
+describe('review fixes: loop guard', () => {
+  it('forgets a closed session', async () => {
+    const mw = loopGuardMiddleware({ repeatThreshold: 2, maxCallsPerSession: 50 });
+    await mw(makeCtx({ args: {} }), ok);
+    mw.forget('s1');
+    expect((await mw(makeCtx({ args: {} }), ok)).isError).toBeFalsy();
+  });
+});

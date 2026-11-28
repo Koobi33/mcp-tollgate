@@ -109,3 +109,28 @@ describe('idempotencyMiddleware', () => {
     expect(c.n).toBe(3);
   });
 });
+
+import { errorResult, unknownOutcome } from '../src/upstreams.js';
+
+describe('review fixes: idempotency', () => {
+  it('does not re-run a side effect whose outcome is unknown (timeout, lost connection)', async () => {
+    const mw = idempotencyMiddleware({ windowMs: 60_000 });
+    let n = 0;
+    const next = async () => { n++; return unknownOutcome(errorResult('upstream error: Request timed out')); };
+    const ctx1 = makeCtx({ policy: side, args: { to: 'a' } });
+    await mw(ctx1, next);
+    expect(ctx1.meta.outcomeUnknown).toBe(true);
+    const res = await mw(makeCtx({ policy: side, args: { to: 'a' } }), next);
+    expect(n).toBe(1);
+    expect(res.isError).toBe(true);
+  });
+
+  it('forgets a closed session', async () => {
+    const mw = idempotencyMiddleware({ windowMs: 60_000 });
+    const c = counter();
+    await mw(makeCtx({ policy: side, args: {} }), c.next);
+    mw.forget('s1');
+    await mw(makeCtx({ policy: side, args: {} }), c.next);
+    expect(c.n).toBe(2);
+  });
+});

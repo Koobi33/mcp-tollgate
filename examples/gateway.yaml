@@ -3,7 +3,8 @@ upstreams:
   - name: mail
     transport: stdio
     command: node
-    args: [examples/servers/mail.mjs]
+    args: [servers/mail.mjs]   # relative paths resolve against this file's directory
+    env: { MAIL_LOG: "${MAIL_LOG}" }   # upstreams get a minimal env; pass what they need (or inheritEnv: true)
 
 policies:
   mail__send_email:

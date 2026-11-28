@@ -16,8 +16,8 @@ Every refusal is a normal tool result with `isError: true` and a readable reason
 Requires Node 22+.
 
 ```bash
-git clone <this repo> && cd mcp-tollgate
-pnpm install && pnpm build
+git clone https://github.com/Koobi33/mcp-tollgate && cd mcp-tollgate
+corepack enable && pnpm install && pnpm build
 node dist/cli.js --config examples/gateway.yaml   # stdio; Ctrl+C to stop
 ```
 
@@ -41,7 +41,7 @@ Point your MCP client at the gateway instead of the servers behind it. Claude De
 
 Claude Code: `claude mcp add tollgate -- node /abs/path/mcp-tollgate/dist/cli.js --config /abs/path/mcp-tollgate/examples/gateway.yaml`
 
-Over HTTP instead: `node dist/cli.js --config examples/gateway.yaml --http 8080` and connect to `http://localhost:8080/mcp`.
+Over HTTP instead: `node dist/cli.js --config examples/gateway.yaml --http 8080` and connect to `http://localhost:8080/mcp`. It binds to 127.0.0.1 and rejects foreign `Host` headers; there is no auth yet, so only use `--host 0.0.0.0` on a trusted network.
 
 Ask the agent to send the same email twice: the second call comes back with `_meta["mcp-tollgate"].outcome = "duplicate"` and nothing is sent.
 
@@ -53,9 +53,12 @@ Follow [examples/langfuse](examples/langfuse/README.md), then uncomment `tracing
 
 ```yaml
 upstreams:              # stdio or http MCP servers; tools appear as <name>__<tool>
-  - { name: mail, transport: stdio, command: node, args: [examples/servers/mail.mjs] }
+  # stdio: relative paths resolve against the config file; the server gets a minimal env
+  # (PATH, HOME, …) plus `env` (with ${VAR} interpolation). Set inheritEnv: true to pass everything.
+  - { name: mail, transport: stdio, command: node, args: [servers/mail.mjs], env: { MAIL_LOG: "${MAIL_LOG}" } }
   - { name: crm, transport: http, url: https://crm.example.com/mcp, headers: { Authorization: "Bearer …" } }
-policies:               # exact names or globs on the tool part, exact wins
+policies:               # exact names or globs on the tool part, exact wins; unknown keys are rejected,
+                        # and a policy that matches no tool is reported at startup
   mail__send_email: { sideEffect: true, maxAttemptsPerSession: 2 }
   crm__delete_*:    { approval: true }
 limits:

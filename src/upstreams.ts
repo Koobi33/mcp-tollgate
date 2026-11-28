@@ -1,5 +1,5 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { StdioClientTransport, getDefaultEnvironment } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import type { UpstreamConfig } from './config.js';
@@ -12,11 +12,31 @@ export function errorResult(message: string): CallToolResult {
   return { isError: true, content: [{ type: 'text', text: message }] };
 }
 
+const unknown = new WeakSet<CallToolResult>();
+
+/** Marks an error whose side effect may or may not have happened (timeout, lost connection). */
+export function unknownOutcome(r: CallToolResult): CallToolResult {
+  unknown.add(r);
+  return r;
+}
+export function isUnknownOutcome(r: CallToolResult): boolean {
+  return unknown.has(r);
+}
+
+/** Minimal safe environment plus the upstream's own env (with ${VAR} interpolation); the full env only with inheritEnv. */
+export function upstreamEnv(c: Extract<UpstreamConfig, { transport: 'stdio' }>): Record<string, string> {
+  const base = c.inheritEnv ? (Object.fromEntries(Object.entries(process.env).filter(([, v]) => v !== undefined)) as Record<string, string>) : getDefaultEnvironment();
+  const own = Object.fromEntries(
+    Object.entries(c.env ?? {}).map(([k, v]) => [k, v.replace(/\$\{(\w+)\}/g, (_, name) => process.env[name] ?? '')]),
+  );
+  return { ...base, ...own };
+}
+
 export async function connectUpstream(c: UpstreamConfig): Promise<Client> {
   const client = new Client({ name: 'mcp-tollgate', version: '0.1.0' });
   const transport =
     c.transport === 'stdio'
-      ? new StdioClientTransport({ command: c.command, args: c.args ?? [], env: { ...(process.env as Record<string, string>), ...c.env }, stderr: 'inherit' })
+      ? new StdioClientTransport({ command: c.command, args: c.args ?? [], env: upstreamEnv(c), cwd: c.cwd, stderr: 'inherit' })
       : new StreamableHTTPClientTransport(new URL(c.url), { requestInit: { headers: c.headers } });
   await client.connect(transport);
   return client;
@@ -73,7 +93,7 @@ export class UpstreamManager {
     try {
       return (await client.callTool({ name: tool.originalName, arguments: args }, undefined, { signal })) as CallToolResult;
     } catch (e) {
-      return errorResult(`upstream error: ${(e as Error).message}`);
+      return unknownOutcome(errorResult(`upstream error: ${(e as Error).message}`));
     }
   }
 
