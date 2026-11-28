@@ -22,6 +22,10 @@ manifest:
   lockfile: tollgate.lock.json
   onDrift: block
 
+# Uncomment to write every call to recordings/*.jsonl for `mcp-tollgate replay`:
+# recording:
+#   dir: recordings
+
 # Uncomment to send traces to a local Langfuse (see examples/langfuse):
 # tracing:
 #   otlpEndpoint: http://localhost:3000/api/public/otel/v1/traces
