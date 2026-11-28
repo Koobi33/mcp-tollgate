@@ -9,6 +9,7 @@ Other MCP gateways handle access, auth and routing. mcp-tollgate focuses on what
 - **Human approval.** Tools marked `approval: true` ask the user through MCP elicitation before running. Clients that can't ask get a refusal, never a silent pass-through.
 - **Tool lockfile.** `mcp-tollgate lock` pins every tool's description and schema. If a server later changes one (a poisoned update or a "rug pull"), that tool is hidden from the agent and its calls are refused until a person reviews it and locks again.
 - **Record and replay.** Every call can be written to a JSONL recording. `mcp-tollgate replay` runs the recorded calls again through the same policies and fails if a tool now answers differently, so yesterday's incident becomes today's regression test.
+- **Evals from real traffic.** `mcp-tollgate export-promptfoo` turns a recording into a promptfoo eval suite.
 - **Traces for every call.** OpenTelemetry spans (GenAI conventions) you can send to Langfuse or any OTLP backend, with the outcome: `ok`, `error`, `duplicate` or `refused`.
 
 Every refusal is a normal tool result with `isError: true` and a readable reason, so the model can react to it.
@@ -79,6 +80,15 @@ mcp-tollgate replay recordings/2026-11-28T10-00-00-000Z-4242.jsonl --config gate
 
 Replay keeps each recorded session, so dedupe and loop limits behave as they did, and it checks both the result and the gateway's decision. Tools with `sideEffect: true` are skipped unless you pass `--include-side-effects`, and tools with `approval: true` are always skipped, because no one is there to approve. Copy a recording into your tests folder, trim it to the calls you care about, and run replay on it in CI.
 
+### Run recordings as promptfoo evals
+
+```bash
+mcp-tollgate export-promptfoo recordings/…jsonl --config gateway.yaml --out promptfooconfig.yaml
+npx promptfoo eval -c promptfooconfig.yaml
+```
+
+Each recorded call becomes a promptfoo test. The bundled provider (`dist/promptfoo-provider.js`) sends the call through the gateway's policies to the real upstream, and the generated assert checks both the gateway's decision and the text the tool returned. Add your own asserts next to it, such as `contains`, `is-json` or `llm-rubric`, and keep the evals in your promptfoo setup. Tests run one at a time, so dedupe and loop limits see calls in their recorded order. Side-effect and approval tools are skipped, the same as `replay`.
+
 ### See traces in Langfuse
 
 Follow [examples/langfuse](examples/langfuse/README.md), then uncomment `tracing` in `gateway.yaml`.
@@ -115,7 +125,7 @@ pnpm test        # vitest: unit + e2e over stdio and HTTP
 pnpm typecheck
 ```
 
-Roadmap: trimming tool descriptions, exporting recordings to promptfoo.
+Roadmap: trimming tool descriptions to save tokens.
 
 ## License
 
