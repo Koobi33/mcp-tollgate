@@ -2,6 +2,8 @@
 
 An open MCP gateway that sits between your agent and its tools and makes tool calls safe to retry and easy to audit.
 
+![An AI SDK agent sends the same email twice; through mcp-tollgate the second send is a duplicate and only one email goes out](docs/media/demo.gif)
+
 Other MCP gateways handle access, auth and routing. mcp-tollgate focuses on what goes wrong at runtime:
 
 - **No duplicate side effects.** A tool marked `sideEffect: true` runs once per identical call within a window, and at most N real attempts per session, even when the agent retries with slightly different arguments.
