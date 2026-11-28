@@ -13,6 +13,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
+    "demo": "pnpm build && node examples/agent/demo.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -25,7 +26,10 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@ai-sdk/anthropic": "4.0.110",
+    "@ai-sdk/mcp": "2.0.106",
     "@types/node": "^26.6.11",
+    "ai": "7.0.183",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
