@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "tools": {
+    "mail__list_inbox": {
+      "hash": "306a3c1b86db4eb591807bd71f15f1da29d3a46a19ba8d98c6c000e728dbf434",
+      "description": "List the latest emails in the inbox."
+    },
+    "mail__send_email": {
+      "hash": "78ca4021c600c829c67d20bc2e8b20d26853f116607644d20fa2a9c5f95c9ec8",
+      "description": "Send an email to a team or person."
+    }
+  }
+}

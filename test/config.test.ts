@@ -69,3 +69,18 @@ describe('review fixes: config', () => {
     expect(cfg.upstreams[0]).toMatchObject({ cwd: dir });
   });
 });
+
+describe('manifest config', () => {
+  it('defaults onDrift to block and resolves the lockfile next to the config', async () => {
+    const { writeFileSync, mkdtempSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const dir = mkdtempSync(join(tmpdir(), 'tollgate-cfg-'));
+    writeFileSync(join(dir, 'gw.yaml'), 'upstreams:\n  - { name: mail, transport: stdio, command: node }\nmanifest:\n  lockfile: tollgate.lock.json\n');
+    const cfg = await loadConfig(join(dir, 'gw.yaml'));
+    expect(cfg.manifest).toEqual({ lockfile: join(dir, 'tollgate.lock.json'), onDrift: 'block' });
+  });
+
+  it('rejects an unknown onDrift mode', () => {
+    expect(() => parseConfig({ ...base, manifest: { lockfile: 'x.json', onDrift: 'ignore' } })).toThrow(/onDrift/);
+  });
+});

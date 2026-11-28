@@ -13,16 +13,18 @@ import { traceMiddleware } from './mw/trace.js';
 import { loopGuardMiddleware } from './mw/loopGuard.js';
 import { approvalMiddleware } from './mw/approval.js';
 import { idempotencyMiddleware } from './mw/idempotency.js';
+import { manifestMiddleware } from './mw/manifest.js';
+import { buildLock, diffLock, ManifestGuard, readLock, writeLock } from './manifest.js';
 import type { Middleware, SessionMiddleware } from './middleware.js';
 
 const err = (m: string) => process.stderr.write(`[mcp-tollgate] ${m}\n`);
 const SESSION_IDLE_MS = 30 * 60_000;
 
-export function buildMiddlewares(cfg: GatewayConfig, tracer: ReturnType<typeof initTracing>['tracer']) {
+export function buildMiddlewares(cfg: GatewayConfig, tracer: ReturnType<typeof initTracing>['tracer'], guard?: ManifestGuard) {
   const loop = loopGuardMiddleware({ repeatThreshold: cfg.limits.loopRepeatThreshold, maxCallsPerSession: cfg.limits.maxCallsPerSession });
   const idem = idempotencyMiddleware({ windowMs: cfg.limits.idempotencyWindowMs });
   const stateful: SessionMiddleware[] = [loop, idem];
-  const chain: Middleware[] = [traceMiddleware(tracer), loop, approvalMiddleware(), idem];
+  const chain: Middleware[] = [traceMiddleware(tracer), ...(guard ? [manifestMiddleware(guard)] : []), loop, approvalMiddleware(), idem];
   return { chain, forget: (id: string) => stateful.forEach((m) => m.forget(id)) };
 }
 
@@ -33,11 +35,13 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
 }
 
 async function main() {
-  const { values } = parseArgs({
+  const { values, positionals } = parseArgs({
     options: { config: { type: 'string', short: 'c' }, http: { type: 'string' }, host: { type: 'string', default: '127.0.0.1' } },
+    allowPositionals: true,
   });
-  if (!values.config) {
-    err('usage: mcp-tollgate --config <gateway.yaml> [--http <port> [--host 127.0.0.1]]');
+  const command = positionals[0];
+  if (!values.config || (command !== undefined && command !== 'lock')) {
+    err('usage: mcp-tollgate [lock] --config <gateway.yaml> [--http <port> [--host 127.0.0.1]]');
     process.exit(2);
   }
   let cfg: GatewayConfig;
@@ -48,12 +52,38 @@ async function main() {
     process.exit(1);
   }
 
-  const tracing = initTracing(cfg.tracing);
   const upstreams = new UpstreamManager(cfg.upstreams);
   await upstreams.start();
-  const toolNames = (await upstreams.listTools()).map((t) => t.name);
-  for (const k of unmatchedPolicies(cfg, toolNames)) err(`WARNING: policy "${k}" matches no tool, so it protects nothing. Tool names look like "<upstream>__<tool>".`);
-  const mws = buildMiddlewares(cfg, tracing.tracer);
+  const tools = await upstreams.listTools();
+
+  if (command === 'lock') {
+    if (!cfg.manifest) {
+      err('add "manifest: { lockfile: tollgate.lock.json }" to the config first');
+      await upstreams.close();
+      process.exit(2);
+    }
+    const old = await readLock(cfg.manifest.lockfile).catch(() => undefined);
+    const d = old ? diffLock(old, tools) : undefined;
+    await writeLock(cfg.manifest.lockfile, buildLock(tools));
+    err(`wrote ${tools.length} tools to ${cfg.manifest.lockfile}` + (d ? ` (added ${d.added.length}, removed ${d.removed.length}, changed ${d.changed.length})` : ''));
+    await upstreams.close();
+    process.exit(0);
+  }
+
+  const tracing = initTracing(cfg.tracing);
+  for (const k of unmatchedPolicies(cfg, tools.map((t) => t.name))) err(`WARNING: policy "${k}" matches no tool, so it protects nothing. Tool names look like "<upstream>__<tool>".`);
+  let guard: ManifestGuard | undefined;
+  if (cfg.manifest) {
+    const lock = await readLock(cfg.manifest.lockfile);
+    if (!lock) err(`WARNING: no lockfile at ${cfg.manifest.lockfile}; tool changes are not checked. Run "mcp-tollgate lock --config ${values.config}".`);
+    guard = new ManifestGuard(lock, cfg.manifest.onDrift, err);
+    if (lock) {
+      const d = diffLock(lock, tools);
+      if (d.removed.length) err(`note: ${d.removed.length} locked tool(s) are gone: ${d.removed.join(', ')}`);
+      for (const t of tools) guard.allows(t); // log drift at startup, not only on first use
+    }
+  }
+  const mws = buildMiddlewares(cfg, tracing.tracer, guard);
 
   let stopping = false;
   const shutdown = async () => {
@@ -67,7 +97,7 @@ async function main() {
   process.on('SIGTERM', shutdown);
 
   if (!values.http) {
-    const server = createGateway(cfg, upstreams, mws.chain);
+    const server = createGateway(cfg, upstreams, mws.chain, { guard });
     server.onclose = () => void shutdown();
     // The SDK's stdio transport doesn't notice EOF; exit when the client goes away.
     process.stdin.on('end', () => void shutdown());
@@ -107,7 +137,7 @@ async function main() {
           sessions.delete(t.sessionId);
           mws.forget(t.sessionId);
         };
-        await createGateway(cfg, upstreams, mws.chain).connect(t);
+        await createGateway(cfg, upstreams, mws.chain, { guard }).connect(t);
         transport = t;
       }
       if (!transport) {

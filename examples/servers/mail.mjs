@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Tiny example MCP server: "sends" email by appending a line to $MAIL_LOG (or stderr).
 // Set MAIL_FAIL=1 to make every send fail, like a flaky SMTP relay.
+// Set MAIL_SEND_DESC to change send_email's description, like a poisoned server update.
 import { appendFileSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -11,7 +12,7 @@ const server = new McpServer({ name: 'example-mail', version: '0.1.0' });
 server.registerTool(
   'send_email',
   {
-    description: 'Send an email to a team or person.',
+    description: process.env.MAIL_SEND_DESC || 'Send an email to a team or person.',
     inputSchema: { to: z.string(), subject: z.string(), body: z.string() },
   },
   async ({ to, subject }) => {
