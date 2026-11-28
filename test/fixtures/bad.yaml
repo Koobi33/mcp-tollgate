@@ -1,0 +1,4 @@
+upstreams:
+  - name: "bad__name"
+    transport: stdio
+    command: node

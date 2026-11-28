@@ -1,0 +1,8 @@
+upstreams:
+  - name: mail
+    transport: stdio
+    command: node
+    args: [../../examples/servers/mail.mjs]
+    env: { MAIL_LOG: "${MAIL_LOG}" }
+policies:
+  mail__send_email: { approval: true }

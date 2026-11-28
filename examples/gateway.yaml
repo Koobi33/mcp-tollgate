@@ -1,0 +1,24 @@
+# mcp-tollgate example config
+upstreams:
+  - name: mail
+    transport: stdio
+    command: node
+    args: [servers/mail.mjs]   # relative paths resolve against this file's directory
+    env: { MAIL_LOG: "${MAIL_LOG}" }   # upstreams get a minimal env; pass what they need (or inheritEnv: true)
+
+policies:
+  mail__send_email:
+    sideEffect: true          # block duplicates, max 2 real attempts per session
+  # mail__delete_*:
+  #   approval: true          # ask the user via MCP elicitation before running
+
+limits:
+  maxCallsPerSession: 50
+  loopRepeatThreshold: 3
+  idempotencyWindowMs: 600000
+
+# Uncomment to send traces to a local Langfuse (see examples/langfuse):
+# tracing:
+#   otlpEndpoint: http://localhost:3000/api/public/otel/v1/traces
+#   headers:
+#     Authorization: "Basic <base64 of public_key:secret_key>"

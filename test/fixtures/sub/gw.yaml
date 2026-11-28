@@ -1,0 +1,5 @@
+upstreams:
+  - name: mail
+    transport: stdio
+    command: node
+    args: [server.mjs]
