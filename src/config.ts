@@ -50,6 +50,7 @@ const configSchema = z.object({
     .object({ otlpEndpoint: z.string().url(), headers: z.record(z.string(), z.string()).optional() })
     .strict()
     .optional(),
+  recording: z.object({ dir: z.string().min(1) }).strict().optional(),
   manifest: z
     .object({ lockfile: z.string().min(1), onDrift: z.enum(['block', 'warn']).default('block') })
     .strict()
@@ -77,6 +78,7 @@ export async function loadConfig(path: string): Promise<GatewayConfig> {
   const base = dirname(resolve(path));
   for (const u of cfg.upstreams) if (u.transport === 'stdio') u.cwd = resolve(base, u.cwd ?? '.');
   if (cfg.manifest) cfg.manifest.lockfile = resolve(base, cfg.manifest.lockfile);
+  if (cfg.recording) cfg.recording.dir = resolve(base, cfg.recording.dir);
   return cfg;
 }
 

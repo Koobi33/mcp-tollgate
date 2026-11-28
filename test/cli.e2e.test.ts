@@ -144,4 +144,44 @@ describe('mcp-tollgate CLI (stdio)', () => {
     expect(res._meta?.['mcp-tollgate']).toMatchObject({ reason: 'manifest_drift' });
     await client.close();
   });
+  it('records calls and replays them as regression tests', async () => {
+    const { writeFileSync, readdirSync } = await import('node:fs');
+    const dir = mkdtempSync(join(tmpdir(), 'tollgate-rec-'));
+    const cfg = join(dir, 'gw.yaml');
+    writeFileSync(cfg, [
+      'upstreams:',
+      '  - name: mail',
+      '    transport: stdio',
+      '    command: node',
+      `    args: [${JSON.stringify(join(process.cwd(), 'examples/servers/mail.mjs'))}]`,
+      '    env: { MAIL_LOG: "${MAIL_LOG}", MAIL_FAIL: "${MAIL_FAIL}" }',
+      'policies:',
+      '  mail__send_email: { sideEffect: true }',
+      'recording:',
+      '  dir: recordings',
+    ].join('\n'));
+    const env = { ...process.env as Record<string, string>, MAIL_LOG: join(dir, 'mail.log'), MAIL_FAIL: '' };
+    const client = new Client({ name: 'e2e', version: '0' });
+    await client.connect(new StdioClientTransport({ command: 'node', args: ['dist/cli.js', '--config', cfg], env, stderr: 'ignore' }));
+    await client.callTool({ name: 'mail__list_inbox', arguments: {} });
+    await client.callTool({ name: 'mail__send_email', arguments: { to: 'a', subject: 's', body: 'b' } });
+    await client.close();
+    const files = readdirSync(join(dir, 'recordings'));
+    expect(files).toHaveLength(1);
+    const rec = join(dir, 'recordings', files[0]);
+
+    const ok = execSync(`node dist/cli.js replay ${rec} --config ${cfg} 2>&1`, { encoding: 'utf8', env });
+    expect(ok).toMatch(/1 passed, 0 failed, 1 skipped/);
+
+    let status = 0;
+    let out = '';
+    try {
+      execSync(`node dist/cli.js replay ${rec} --config ${cfg} --include-side-effects 2>&1`, { encoding: 'utf8', env: { ...env, MAIL_FAIL: '1' } });
+    } catch (e: any) {
+      status = e.status;
+      out = String(e.stdout);
+    }
+    expect(status).toBe(1);
+    expect(out).toMatch(/FAIL .*mail__send_email/);
+  });
 });

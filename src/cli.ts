@@ -15,16 +15,25 @@ import { approvalMiddleware } from './mw/approval.js';
 import { idempotencyMiddleware } from './mw/idempotency.js';
 import { manifestMiddleware } from './mw/manifest.js';
 import { buildLock, diffLock, ManifestGuard, readLock, writeLock } from './manifest.js';
-import type { Middleware, SessionMiddleware } from './middleware.js';
+import { compose, type Middleware, type SessionMiddleware } from './middleware.js';
+import { fileSink, readRecords, recordMiddleware } from './recording.js';
+import { replay } from './replay.js';
 
 const err = (m: string) => process.stderr.write(`[mcp-tollgate] ${m}\n`);
 const SESSION_IDLE_MS = 30 * 60_000;
 
-export function buildMiddlewares(cfg: GatewayConfig, tracer: ReturnType<typeof initTracing>['tracer'], guard?: ManifestGuard) {
+/** The policy part of the chain: what decides whether a call runs. Replays use this alone. */
+export function policyChain(cfg: GatewayConfig, guard?: ManifestGuard) {
+  const loop = loopGuardMiddleware({ repeatThreshold: cfg.limits.loopRepeatThreshold, maxCallsPerSession: cfg.limits.maxCallsPerSession });
+  const idem = idempotencyMiddleware({ windowMs: cfg.limits.idempotencyWindowMs });
+  return [...(guard ? [manifestMiddleware(guard)] : []), loop, approvalMiddleware(), idem];
+}
+
+export function buildMiddlewares(cfg: GatewayConfig, tracer: ReturnType<typeof initTracing>['tracer'], guard?: ManifestGuard, record?: Middleware) {
   const loop = loopGuardMiddleware({ repeatThreshold: cfg.limits.loopRepeatThreshold, maxCallsPerSession: cfg.limits.maxCallsPerSession });
   const idem = idempotencyMiddleware({ windowMs: cfg.limits.idempotencyWindowMs });
   const stateful: SessionMiddleware[] = [loop, idem];
-  const chain: Middleware[] = [traceMiddleware(tracer), ...(guard ? [manifestMiddleware(guard)] : []), loop, approvalMiddleware(), idem];
+  const chain: Middleware[] = [traceMiddleware(tracer), ...(record ? [record] : []), ...(guard ? [manifestMiddleware(guard)] : []), loop, approvalMiddleware(), idem];
   return { chain, forget: (id: string) => stateful.forEach((m) => m.forget(id)) };
 }
 
@@ -36,12 +45,22 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
 
 async function main() {
   const { values, positionals } = parseArgs({
-    options: { config: { type: 'string', short: 'c' }, http: { type: 'string' }, host: { type: 'string', default: '127.0.0.1' } },
+    options: {
+      config: { type: 'string', short: 'c' },
+      http: { type: 'string' },
+      host: { type: 'string', default: '127.0.0.1' },
+      'include-side-effects': { type: 'boolean', default: false },
+    },
     allowPositionals: true,
   });
-  const command = positionals[0];
-  if (!values.config || (command !== undefined && command !== 'lock')) {
-    err('usage: mcp-tollgate [lock] --config <gateway.yaml> [--http <port> [--host 127.0.0.1]]');
+  const [command, ...files] = positionals;
+  const known = command === undefined || command === 'lock' || (command === 'replay' && files.length > 0);
+  if (!values.config || !known) {
+    err([
+      'usage: mcp-tollgate --config <gateway.yaml> [--http <port> [--host 127.0.0.1]]',
+      '       mcp-tollgate lock --config <gateway.yaml>',
+      '       mcp-tollgate replay <recording.jsonl>... --config <gateway.yaml> [--include-side-effects]',
+    ].join('\n'));
     process.exit(2);
   }
   let cfg: GatewayConfig;
@@ -70,6 +89,22 @@ async function main() {
     process.exit(0);
   }
 
+  if (command === 'replay') {
+    let failed = 0;
+    for (const file of files) {
+      const records = await readRecords(file);
+      const run = compose(policyChain(cfg), (ctx) => upstreams.callTool(ctx.tool.name, ctx.args, ctx.signal));
+      const report = await replay(records, { cfg, upstreams, run, includeSideEffects: values['include-side-effects'] });
+      for (const f of report.failed) {
+        err(`FAIL ${file}#${f.index + 1} ${f.tool}\n  expected: ${JSON.stringify(f.expected)}\n  actual:   ${JSON.stringify(f.actual)}`);
+      }
+      err(`${file}: ${report.passed} passed, ${report.failed.length} failed, ${report.skipped.length} skipped`);
+      failed += report.failed.length;
+    }
+    await upstreams.close();
+    process.exit(failed ? 1 : 0);
+  }
+
   const tracing = initTracing(cfg.tracing);
   for (const k of unmatchedPolicies(cfg, tools.map((t) => t.name))) err(`WARNING: policy "${k}" matches no tool, so it protects nothing. Tool names look like "<upstream>__<tool>".`);
   let guard: ManifestGuard | undefined;
@@ -83,7 +118,13 @@ async function main() {
       for (const t of tools) guard.allows(t); // log drift at startup, not only on first use
     }
   }
-  const mws = buildMiddlewares(cfg, tracing.tracer, guard);
+  let record: Middleware | undefined;
+  if (cfg.recording) {
+    const sink = fileSink(cfg.recording.dir);
+    record = recordMiddleware(sink.write);
+    err(`recording tool calls to ${sink.path}`);
+  }
+  const mws = buildMiddlewares(cfg, tracing.tracer, guard, record);
 
   let stopping = false;
   const shutdown = async () => {
