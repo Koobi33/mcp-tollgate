@@ -25,6 +25,15 @@ node dist/cli.js --config examples/gateway.yaml   # stdio; Ctrl+C to stop
 
 The example proxies a tiny mail server (`examples/servers/mail.mjs`) and marks `mail__send_email` as a side effect.
 
+### See it stop a double send
+
+```bash
+pnpm demo                                  # Vercel AI SDK agent, scripted model, no API key
+node examples/agent/demo.ts --no-gateway   # the same agent wired straight to the mail server
+```
+
+The agent isn't sure its email went out, so it sends it again. Through mcp-tollgate the second send comes back as `duplicate` and the vendor gets one email; without it the vendor gets two. Pass `--model anthropic` with `ANTHROPIC_API_KEY` set to run a real model instead of the script. The code is in [examples/agent/demo.ts](examples/agent/demo.ts).
+
 ### Use it from your agent
 
 Point your MCP client at the gateway instead of the servers behind it. Claude Desktop / Cursor style config:
@@ -106,7 +115,7 @@ pnpm test        # vitest: unit + e2e over stdio and HTTP
 pnpm typecheck
 ```
 
-Roadmap: trimming tool descriptions, exporting recordings to promptfoo, a demo agent on the Vercel AI SDK.
+Roadmap: trimming tool descriptions, exporting recordings to promptfoo.
 
 ## License
 
