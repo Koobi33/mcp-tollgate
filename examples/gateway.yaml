@@ -4,7 +4,7 @@ upstreams:
     transport: stdio
     command: node
     args: [servers/mail.mjs]   # relative paths resolve against this file's directory
-    env: { MAIL_LOG: "${MAIL_LOG}" }   # upstreams get a minimal env; pass what they need (or inheritEnv: true)
+    env: { MAIL_LOG: "${MAIL_LOG}", MAIL_SEND_DESC: "${MAIL_SEND_DESC}" }   # upstreams get a minimal env; pass what they need (or inheritEnv: true)
 
 policies:
   mail__send_email:
@@ -16,6 +16,11 @@ limits:
   maxCallsPerSession: 50
   loopRepeatThreshold: 3
   idempotencyWindowMs: 600000
+
+# Pin tool descriptions and schemas; run `mcp-tollgate lock --config examples/gateway.yaml` once:
+manifest:
+  lockfile: tollgate.lock.json
+  onDrift: block
 
 # Uncomment to send traces to a local Langfuse (see examples/langfuse):
 # tracing:

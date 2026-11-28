@@ -50,6 +50,10 @@ const configSchema = z.object({
     .object({ otlpEndpoint: z.string().url(), headers: z.record(z.string(), z.string()).optional() })
     .strict()
     .optional(),
+  manifest: z
+    .object({ lockfile: z.string().min(1), onDrift: z.enum(['block', 'warn']).default('block') })
+    .strict()
+    .optional(),
 }).strict();
 
 export type UpstreamConfig = z.infer<typeof upstreamSchema>;
@@ -72,6 +76,7 @@ export async function loadConfig(path: string): Promise<GatewayConfig> {
   const cfg = parseConfig(parseYaml(await readFile(path, 'utf8')));
   const base = dirname(resolve(path));
   for (const u of cfg.upstreams) if (u.transport === 'stdio') u.cwd = resolve(base, u.cwd ?? '.');
+  if (cfg.manifest) cfg.manifest.lockfile = resolve(base, cfg.manifest.lockfile);
   return cfg;
 }
 

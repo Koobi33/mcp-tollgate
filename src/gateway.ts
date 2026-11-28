@@ -4,14 +4,15 @@ import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } fr
 import { policyFor, type GatewayConfig } from './config.js';
 import { compose, META_KEY, type Middleware } from './middleware.js';
 import { errorResult, type UpstreamManager } from './upstreams.js';
+import type { ManifestGuard } from './manifest.js';
 
-export function createGateway(cfg: GatewayConfig, upstreams: UpstreamManager, middlewares: Middleware[]): Server {
+export function createGateway(cfg: GatewayConfig, upstreams: UpstreamManager, middlewares: Middleware[], opts: { guard?: ManifestGuard } = {}): Server {
   const server = new Server({ name: 'mcp-tollgate', version: '0.1.0' }, { capabilities: { tools: { listChanged: false } } });
   const processSession = randomUUID();
   const run = compose(middlewares, (ctx) => upstreams.callTool(ctx.tool.name, ctx.args, ctx.signal));
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: (await upstreams.listTools()).map(({ upstream: _u, originalName: _o, ...tool }) => tool),
+    tools: (await upstreams.listTools()).filter((t) => opts.guard?.allows(t) ?? true).map(({ upstream: _u, originalName: _o, ...tool }) => tool),
   }));
 
   server.setRequestHandler(CallToolRequestSchema, async (req, extra): Promise<CallToolResult> => {
