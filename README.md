@@ -2,6 +2,8 @@
 
 An open MCP gateway that sits between your agent and its tools and makes tool calls safe to retry and easy to audit.
 
+**[Try the six calls on the site →](https://koobi33.github.io/mcp-tollgate/)** · [seams-lab](https://github.com/Koobi33/seams-lab) finds the failures it guards against
+
 ![An AI SDK agent sends the same email twice; through mcp-tollgate the second send is a duplicate and only one email goes out](docs/media/demo.gif)
 
 Other MCP gateways handle access, auth and routing. mcp-tollgate focuses on what goes wrong at runtime:

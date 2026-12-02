@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mcp-tollgate: one call, not two</title>
+<meta name="description" content="An open MCP gateway between your agent and its tools: a retried side effect runs once, loops stop, risky calls wait for a person, and every call is traced.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=League+Spartan:wght@700&family=Figtree:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #ff7a1f; --surface: #ff8633; --ink: #050f16; --muted: #4a1d05;
+  --accent: #050f16; --accent-ink: #ff7a1f; --field-1: #ffffff; --field-1-ink: #050f16;
+  --tile-a: #ffb07a; --tile-b: #ffd4b5; --tile-c: #ff9b52;
+  --step-small: clamp(0.9375rem, 0.92rem + 0.1vw, 1rem);
+  --step-body: clamp(1.0625rem, 1rem + 0.25vw, 1.1875rem);
+  --step-lead: clamp(1.25rem, 1.1rem + 0.7vw, 1.625rem);
+  --step-head: clamp(2.25rem, 1.2rem + 4vw, 4.5rem);
+  --step-giant: clamp(4rem, 2rem + 6.4vw, 6.25rem);
+  --m: clamp(16px, 3vw, 40px);
+  --ease: cubic-bezier(.16, 1, .3, 1);
+  --notch: 22px;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { overflow-x: clip; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 400 var(--step-body)/1.5 Figtree, system-ui, sans-serif; }
+section, footer { overflow-x: clip; }
+img, video { display: block; max-width: 100%; }
+a { color: inherit; text-underline-offset: .18em; }
+h1, h2, h3, p { margin: 0; }
+p { max-width: 64ch; }
+h1, h2, .display { font-family: "League Spartan", sans-serif; font-weight: 700; letter-spacing: -0.04em; line-height: .88; }
+h2 { font-size: var(--step-head); }
+pre, code { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 4px; }
+
+/* The motif: a toll ticket, a block with a half-circle notch punched from each side */
+.ticket { position: relative; isolation: isolate; }
+.ticket::before, .ticket::after { content: ""; position: absolute; top: 50%; width: calc(var(--notch) * 2); height: calc(var(--notch) * 2); border-radius: 50%; background: var(--notch-bg, var(--bg)); transform: translateY(-50%); z-index: 2; }
+.ticket::before { left: calc(var(--notch) * -1); }
+.ticket::after { right: calc(var(--notch) * -1); }
+.btn { --notch: 9px; display: inline-flex; align-items: center; min-height: 52px; padding: 0 30px; background: var(--accent); color: var(--accent-ink); font: 600 var(--step-body)/1 Figtree, sans-serif; text-decoration: none; border: 0; cursor: pointer; transition: transform .2s var(--ease); }
+.btn:hover { transform: translateY(-2px); } .btn:active { transform: translateY(1px) scale(.98); }
+
+/* Hero */
+.hero { position: relative; min-height: 100svh; overflow: hidden; padding: var(--m); display: grid; grid-template-columns: repeat(12, 1fr); grid-template-rows: auto 1fr; column-gap: 24px; }
+.nav { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; position: relative; z-index: 3; }
+.word { font-family: "League Spartan", sans-serif; font-weight: 700; font-size: 32px; letter-spacing: -0.04em; text-decoration: none; }
+.nav-links { display: flex; gap: 24px; font-size: 17px; }
+.nav-links a { color: var(--ink); }
+.hero-copy { grid-column: 1 / 7; align-self: center; padding-left: 4%; position: relative; z-index: 3; }
+.hero h1 { font-size: clamp(64px, 6.4vw, 100px); margin-bottom: 26px; }
+.hero h1 span { display: block; }
+.hero-copy p { font-size: 19px; margin-bottom: 30px; max-width: 34ch; }
+.giant { --notch: 9vh; --notch-bg: var(--bg); position: absolute; left: 50vw; top: 56%; transform: translateY(-50%); width: 120vh; height: 72vh; background: var(--accent); padding: 7vh 8vh 7vh 14vh; display: flex; flex-direction: column; justify-content: center; gap: 18px; color: var(--accent-ink); overflow: visible; }
+.giant video, .giant img.poster { width: min(100%, 860px); height: auto; aspect-ratio: 1200 / 640; object-fit: cover; clip-path: inset(0 100% 0 0); animation: shutter 1.1s var(--ease) .25s forwards; }
+.giant figcaption { font-size: var(--step-small); color: #ffcfae; max-width: 52ch; }
+@keyframes shutter { to { clip-path: inset(0 0 0 0); } }
+
+/* Showcase: one call, five outcomes */
+.show { position: relative; min-height: 100svh; padding: 140px var(--m); display: grid; grid-template-columns: 5fr 7fr; gap: 24px; align-items: end; background: var(--field-1); --notch-bg: var(--field-1); }
+.picker { list-style: none; margin: 0; padding: 0; }
+.picker li:first-child { font-family: "League Spartan", sans-serif; font-weight: 700; font-size: clamp(28px, 2.9vw, 44px); line-height: 1.15; letter-spacing: -0.03em; color: var(--muted); margin-bottom: 8px; }
+.picker button { display: block; background: none; border: 0; padding: 2px 0; text-align: left; cursor: pointer; font-family: "League Spartan", sans-serif; font-weight: 700; font-size: clamp(28px, 2.9vw, 44px); line-height: 1.15; letter-spacing: -0.03em; color: var(--muted); transition: color .2s, transform .2s var(--ease); }
+.picker button:hover { transform: translateX(6px); }
+.picker button[aria-pressed="true"] { color: var(--ink); }
+.picker button[aria-pressed="true"]::before { content: ""; display: inline-block; width: .5em; height: .34em; margin-right: .3em; background: var(--bg); vertical-align: .18em; }
+.stage { position: relative; align-self: center; justify-self: center; width: min(100%, 720px); }
+.stage-ticket { --notch: 34px; --notch-bg: var(--field-1); background: var(--bg); padding: 56px 70px; min-height: 64vh; display: flex; flex-direction: column; justify-content: center; gap: 20px; transition: background-color .3s; }
+.stage-ticket[data-tone="refused"] { background: var(--ink); color: var(--field-1); }
+.stage-ticket[data-tone="dup"] { background: #ffb07a; }
+.result { background: var(--field-1); color: var(--ink); padding: 20px 22px; font-size: 16px; border-radius: 4px; box-shadow: 0 18px 40px rgba(5, 15, 22, .18); transition: opacity .3s; } /* taste-skill-ignore: inside a data-ui fragment */
+.result .row { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 10px; font-weight: 600; }
+.stamp { display: inline-block; padding: 4px 10px; font-weight: 600; font-size: 15px; background: var(--ink); color: var(--field-1); }
+.stamp.ok { background: #1f7a3a; } .stamp.duplicate { background: #b45d00; } .stamp.refused { background: #a3121b; }
+.result pre { margin: 0; white-space: pre-wrap; font-size: 15px; line-height: 1.5; }
+.fact { font-size: 17px; }
+.fact code { font-size: 16px; }
+
+/* How: stages as one bar */
+.how { padding: 180px var(--m); }
+.how h2 { font-size: clamp(48px, 6.4vw, 104px); margin-bottom: 64px; max-width: 14ch; }
+.bar { display: flex; gap: 6px; height: 22vh; min-height: 150px; }
+.seg { --notch: 14px; --notch-bg: var(--bg); flex: var(--g) 1 0; min-width: 12%; padding: 20px; display: flex; flex-direction: column; justify-content: space-between; color: var(--field-1); }
+.seg:nth-child(1) { background: var(--ink); } .seg:nth-child(2) { background: #5a2306; } .seg:nth-child(3) { background: #8f3a08; }
+.seg strong { font-family: "League Spartan", sans-serif; font-size: clamp(20px, 2vw, 30px); letter-spacing: -0.02em; line-height: 1; }
+.seg code { font-size: 15px; color: #ffcfae; }
+.clauses { display: flex; gap: 6px; margin-top: 18px; }
+.clauses p { flex: var(--g) 1 0; min-width: 12%; font-size: 17px; max-width: none; padding-right: 20px; }
+
+/* Features: close-ups on a board */
+.board { display: grid; grid-template-columns: repeat(12, 1fr); grid-auto-rows: 104px; gap: 8px; padding: 10px; background: var(--field-1); --notch-bg: var(--field-1); }
+.tile { position: relative; overflow: hidden; background: var(--tile-a); padding: 20px; display: flex; flex-direction: column; justify-content: flex-end; }
+.tile.w6h4 { grid-column: span 6; grid-row: span 4; } .tile.w6h2 { grid-column: span 6; grid-row: span 2; }
+.tile.w3h4 { grid-column: span 3; grid-row: span 4; } .tile.w3h2 { grid-column: span 3; grid-row: span 2; }
+.tile.b { background: var(--tile-b); } .tile.c { background: var(--tile-c); } .tile.k { background: var(--ink); color: var(--field-1); }
+.tile h3 { font-size: 18px; font-weight: 600; position: relative; z-index: 1; }
+.tile p { font-size: 16px; position: relative; z-index: 1; }
+.tile .zoom { position: absolute; font-size: 3.4em; line-height: 1; }
+.tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.tile.photo { color: var(--field-1); }
+.tile.photo h3, .tile.photo p { background: var(--ink); padding: 4px 8px; align-self: flex-start; }
+.tile.head { justify-content: flex-start; }
+.tile.head h2 { font-size: clamp(36px, 4vw, 60px); }
+.chipz { font-family: "League Spartan", sans-serif; font-weight: 700; letter-spacing: -0.03em; }
+
+/* CTA */
+.cta { position: relative; min-height: 90svh; background: var(--accent); color: var(--accent-ink); display: grid; grid-template-columns: repeat(12, 1fr); column-gap: 24px; padding: 40px var(--m); }
+.cta-left { grid-column: 1 / 6; align-self: end; }
+.cta-left .display { font-size: clamp(56px, 7vw, 112px); line-height: .92; margin-bottom: 18px; }
+.cta-left p:last-child { font-size: 17px; color: #ffcfae; max-width: 40ch; }
+.dialog { grid-column: 7 / 12; align-self: center; width: min(100%, 460px); background: var(--field-1); color: var(--ink); padding: 26px; border-radius: 6px; box-shadow: 0 24px 60px rgba(0, 0, 0, .4); } /* taste-skill-ignore: inside a data-ui fragment */
+.dialog h3 { font-size: 20px; font-weight: 600; margin-bottom: 14px; }
+.dialog label { display: block; font-size: 16px; color: #3a3a3a; margin: 14px 0 6px; }
+.dialog input { width: 100%; font: 400 16px/1.4 inherit; font-family: ui-monospace, Menlo, monospace; padding: 12px; border: 1px solid #c9c9c9; border-radius: 4px; } /* taste-skill-ignore: a form field */
+.opts { display: flex; gap: 4px; }
+.opts button { flex: 1; padding: 11px 8px; border: 1px solid #c9c9c9; background: #f3f3f3; border-radius: 4px; font: 600 15px/1 Figtree, sans-serif; cursor: pointer; } /* taste-skill-ignore: inside a data-ui fragment */
+.opts button[aria-pressed="true"] { background: var(--ink); color: var(--field-1); border-color: var(--ink); }
+.yaml { margin: 16px 0; background: #f3f3f3; padding: 14px; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 4px; }
+.dialog .btn { width: 100%; justify-content: center; --notch-bg: var(--field-1); }
+
+/* Footer: the mark built from blocks */
+footer { background: var(--bg); padding: 120px var(--m) 30px; }
+.blocks { display: flex; gap: 4px; align-items: flex-end; height: 34svh; min-height: 200px; }
+.blocks span { flex: 1; display: grid; place-items: center; font-family: "League Spartan", sans-serif; font-weight: 700; font-size: clamp(28px, 6vw, 96px); letter-spacing: -0.04em; color: var(--bg); }
+.blocks span:nth-child(3n+1) { background: var(--ink); height: 100%; } .blocks span:nth-child(3n+2) { background: #5a2306; height: 78%; } .blocks span:nth-child(3n) { background: #8f3a08; height: 64%; }
+.foot { display: grid; grid-template-columns: repeat(12, 1fr); gap: 24px; margin-top: 56px; font-size: 16px; }
+.foot nav { grid-column: 1 / 9; display: flex; gap: 32px; flex-wrap: wrap; }
+.foot .credits { grid-column: 9 / 13; color: var(--muted); font-size: var(--step-small); }
+.last { display: flex; justify-content: space-between; align-items: center; margin-top: 40px; font-size: 16px; }
+
+/* Entrances */
+.rise { opacity: 0; transform: translateY(24px); transition: opacity .7s var(--ease), transform .7s var(--ease); }
+.rise.in { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .rise { opacity: 1; transform: none; transition: none; }
+  .giant video, .giant img.poster { animation: none; clip-path: none; }
+}
+
+@media (max-width: 760px) {
+  .hero { display: block; padding: 20px 16px; }
+  .nav-links a:not(:first-child) { display: none; }
+  .hero-copy { padding: 15svh 0 0; }
+  .hero h1 { font-size: 11.5vw; }
+  .hero-copy p { font-size: 16px; }
+  .giant { left: 50%; top: auto; bottom: -10svh; transform: translateX(-50%); width: 130vw; height: 52svh; padding: 8vw 16vw; position: absolute; --notch: 8vw; }
+  .hero { min-height: 120svh; }
+  .show { grid-template-columns: 1fr; padding: 90px 16px; min-height: 0; }
+  .stage { order: -1; }
+  .stage-ticket { min-height: 0; padding: 36px 32px; --notch: 18px; }
+  .picker { display: flex; gap: 24px; overflow-x: auto; padding-bottom: 6px; }
+  .picker li { flex: 0 0 auto; }
+  .picker li:first-child, .picker button { font-size: 26px; }
+  .how { padding: 110px 16px; }
+  .how h2 { font-size: 11vw; }
+  .bar { flex-direction: column; height: 70svh; }
+  .seg { min-height: 72px; flex: var(--g) 1 0; }
+  .clauses { display: none; }
+  .seg p { display: block; }
+  .board { grid-template-columns: 1fr 1fr; grid-auto-rows: 28vw; gap: 6px; padding: 6px; }
+  .tile.w6h4, .tile.w6h2.head { grid-column: span 2; grid-row: span 3; }
+  .tile.head { grid-row: span 2; }
+  .tile.w6h2, .tile.w3h4, .tile.w3h2 { grid-column: span 1; grid-row: span 2; }
+  .cta { grid-template-columns: 1fr; padding: 28px 16px; gap: 28px; min-height: 84svh; }
+  .cta-left, .dialog { grid-column: 1 / -1; }
+  .cta-left { align-self: start; } .cta-left .display { font-size: 13vw; }
+  .dialog { width: 100%; align-self: end; }
+  .foot { grid-template-columns: 1fr; } .foot nav, .foot .credits { grid-column: 1 / -1; }
+  .blocks { height: 22svh; }
+}
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="nav">
+    <a class="word" href="https://github.com/Koobi33/mcp-tollgate">mcp-tollgate</a>
+    <nav class="nav-links"><a href="https://github.com/Koobi33/mcp-tollgate">GitHub</a><a href="#calls">Calls</a><a href="#setup">Setup</a></nav>
+  </div>
+  <div class="hero-copy">
+    <h1><span>One call.</span><span>Not two.</span></h1>
+    <p>An open MCP gateway between your agent and its tools. A retried side effect runs once, loops stop, risky calls wait for a person.</p>
+    <a class="btn ticket" href="https://github.com/Koobi33/mcp-tollgate">Open on GitHub</a>
+  </div>
+  <figure class="giant ticket" aria-label="Demo">
+    <video src="media/demo.mp4" poster="assets/demo-poster.jpg" width="1200" height="640" autoplay muted loop playsinline aria-label="An AI SDK agent sends the same email twice; through mcp-tollgate the second send is a duplicate"></video>
+    <figcaption>The demo agent sends the payment email twice. Straight to the mail server, the vendor gets two. Through the gateway, the second send comes back as duplicate and one email goes out.</figcaption>
+  </figure>
+</header>
+
+<main>
+<section class="show" id="calls" aria-labelledby="show-h">
+  <ul class="picker" role="group" aria-labelledby="show-h">
+    <li id="show-h">One agent, six calls</li>
+    <li><button data-k="first" aria-pressed="true">First send</button></li>
+    <li><button data-k="again" aria-pressed="false">Sent again</button></li>
+    <li><button data-k="attempts" aria-pressed="false">New wording</button></li>
+    <li><button data-k="loop" aria-pressed="false">Third in a row</button></li>
+    <li><button data-k="approval" aria-pressed="false">Delete a contact</button></li>
+    <li><button data-k="lock" aria-pressed="false">Tool changed</button></li>
+  </ul>
+  <div class="stage">
+    <div class="stage-ticket ticket" id="stage" aria-live="polite">
+      <div class="result" data-ui>
+        <div class="row"><span id="r-tool">mail__send_email</span><span class="stamp ok" id="r-stamp">ok</span></div>
+        <pre><code id="r-text">Sent to payments@vendor.example</code></pre>
+      </div>
+      <p class="fact" id="r-fact">The call goes to the mail server and the result is kept for 10 minutes under its arguments.</p>
+    </div>
+  </div>
+</section>
+
+<section class="how" id="setup" aria-labelledby="how-h">
+  <h2 id="how-h" class="rise">Three steps to the gate</h2>
+  <div class="bar rise" data-ui>
+    <div class="seg ticket" style="--g: 1"><strong>Install</strong><code>pnpm install &amp;&amp; pnpm build</code></div>
+    <div class="seg ticket" style="--g: 2"><strong>Mark the tools</strong><code>mail__send_email: { sideEffect: true }</code></div>
+    <div class="seg ticket" style="--g: 3"><strong>Point the agent at it</strong><code>"command": "node", "args": ["dist/cli.js", "--config", "gateway.yaml"]</code></div>
+  </div>
+  <div class="clauses">
+    <p style="--g: 1">First, clone and build. Node 22 or newer.</p>
+    <p style="--g: 2">Then name the tools that change the world: side effects, approval, attempt limits.</p>
+    <p style="--g: 3">Last, give your MCP client the gateway instead of the servers behind it. Tools appear as server__tool.</p>
+  </div>
+</section>
+
+<section class="board" aria-labelledby="board-h">
+  <div class="tile w6h2 head b"><h2 id="board-h">What it keeps</h2></div>
+  <div class="tile w3h4 c rise"><span class="zoom chipz" style="right: -0.1em; top: -0.05em; font-size: 7em;">3</span><h3>Loop stop</h3><p>The same call three times in a row is refused.</p></div>
+  <div class="tile w3h4 photo rise"><img src="assets/highgate-archway-turnpike-gate.jpg" width="1024" height="704" alt="Engraving of the turnpike gate at Holloway below the Highgate Archway, with carts and riders on the road" loading="lazy"><h3>A gate on the road</h3><p>Holloway turnpike, engraving. CC0</p></div>
+  <div class="tile w6h4 rise" data-ui><span class="zoom" style="left: 20px; top: 18px; font-size: 1.15em; line-height: 1.6;"><code>tollgate.lock.json<br>"mail__send_email": { "hash": "9f2c…" },<br>"crm__delete_contact": { "hash": "41ab…" }</code></span><h3>Tool lockfile</h3><p>A tool whose description or schema changed is hidden until a person locks it again.</p></div>
+  <div class="tile w6h4 photo rise"><img src="assets/third-massachusetts-turnpike-1797.jpg" width="1920" height="2403" alt="A 1797 share certificate of the Third Massachusetts Turnpike Corporation, handwritten and signed" loading="lazy" style="object-position: 50% 30%;"><h3>Every call on record</h3><p>Third Massachusetts Turnpike certificate, 1797. CC0</p></div>
+  <div class="tile w3h2 b rise"><span class="zoom chipz" style="right: 12px; top: 10px; font-size: 3em;">2</span><h3>Attempt limit</h3><p>New wording, same email: stopped after two.</p></div>
+  <div class="tile w3h2 k rise"><h3>Traces</h3><p>OpenTelemetry spans: ok, error, duplicate, refused.</p></div>
+  <div class="tile w3h4 photo rise"><img src="assets/san-giorgio-di-nogaro-road-toll-tickets.jpg" width="1920" height="1440" alt="An Italian motorway toll ticket from San Giorgio di Nogaro with the entry time printed" loading="lazy"><h3>One ticket per car</h3><p>A4 toll ticket. Nxr-at, CC BY-SA 4.0</p></div>
+  <div class="tile w3h4 photo rise"><img src="assets/leidse-tolhek-verplaatst-naar-groenendaal.jpg" width="1920" height="1415" alt="A closed iron toll gate between brick pillars at Groenendaal" loading="lazy"><h3>Shut until approved</h3><p>Leidse tolhek. Jane023, CC BY-SA 3.0</p></div>
+  <div class="tile w6h4 c rise"><span class="zoom" style="left: 20px; top: 18px; font-size: 1em; line-height: 1.6; color: var(--ink);"><code>{"v":1,"tool":"mail__send_email",<br>"outcome":"duplicate", …}</code></span><h3>Record and replay</h3><p>Every call goes to JSONL. Replay runs it again through the same policies and fails if a tool now answers differently; export it as a promptfoo eval suite.</p></div>
+</section>
+
+<section class="cta" aria-labelledby="cta-h">
+  <div class="cta-left">
+    <p class="display" id="cta-h">Guard your tools</p>
+    <p>Name a tool, pick what the gateway should do, and copy the policy into gateway.yaml.</p>
+  </div>
+  <div class="dialog" data-ui>
+    <h3>Add a policy</h3>
+    <label for="tool">Tool</label>
+    <input id="tool" value="mail__send_email" spellcheck="false">
+    <label>When the agent calls it</label>
+    <div class="opts" id="opts">
+      <button aria-pressed="true" data-v="side">Run it once</button><button aria-pressed="false" data-v="approval">Ask a person</button>
+    </div>
+    <pre class="yaml"><code id="yaml">policies:
+  mail__send_email: { sideEffect: true, maxAttemptsPerSession: 2 }</code></pre>
+    <button class="btn ticket" id="copy" type="button">Copy policy</button>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="blocks" aria-hidden="true"><span>t</span><span>o</span><span>l</span><span>l</span><span>g</span><span>a</span><span>t</span><span>e</span></div>
+  <div class="foot">
+    <nav><a href="https://github.com/Koobi33/mcp-tollgate">GitHub</a><a href="https://github.com/Koobi33/mcp-tollgate#quickstart-5-minutes">Quickstart</a><a href="https://github.com/Koobi33/seams-lab">seams-lab</a><a href="https://github.com/Koobi33/mcp-tollgate/blob/main/LICENSE">MIT licence</a></nav>
+    <p class="credits">Pictures: The Highgate Archway from the turnpike gate at Holloway, CC0, via rawpixel; via Wikimedia Commons: Third Massachusetts Turnpike certificate, 1797, Julie Ceccaldi, CC0; A4 toll ticket, Nxr-at, CC BY-SA 4.0; Leidse tolhek, Jane023, CC BY-SA 3.0.</p>
+  </div>
+  <div class="last"><span>2026 · mcp-tollgate</span><a class="btn ticket" href="https://github.com/Koobi33/mcp-tollgate" style="min-height: 44px;">Star on GitHub</a></div>
+</footer>
+
+<script>
+const OUT = {
+  first: ['mail__send_email', 'ok', 'Sent to payments@vendor.example', 'The call goes to the mail server and the result is kept for 10 minutes under its arguments.', 'ok'],
+  again: ['mail__send_email', 'duplicate', 'Sent to payments@vendor.example', 'Same arguments within the window: the agent gets the first result back and no second email goes out.', 'dup'],
+  attempts: ['mail__send_email', 'refused', '[mcp-tollgate] mail__send_email was already attempted 2 times this session. Do not try again with different arguments; tell the user what happened.', 'maxAttemptsPerSession: 2 counts real attempts, so rewording the email does not get past it.', 'refused'],
+  loop: ['search_files', 'refused', '[mcp-tollgate] you made the same call 3 times in a row (search_files). Repeating it will not help: stop and report to the user what is blocking you.', 'loopRepeatThreshold: 3.', 'refused'],
+  approval: ['crm__delete_contact', 'refused', '[mcp-tollgate] crm__delete_contact requires human approval, but this client cannot ask the user for it. The call was not made.', 'approval: true. A client that supports elicitation asks the user first; a client that cannot ask gets a refusal, never a silent pass.', 'refused'],
+  lock: ['mail__send_email', 'refused', '[mcp-tollgate] tool "mail__send_email" changed since the lockfile was written; a person has to review the new version before it can run.', 'mcp-tollgate lock pins every description and schema; a changed tool is hidden from the agent.', 'refused']
+};
+const stage = document.getElementById('stage');
+document.querySelectorAll('.picker button').forEach(b => b.addEventListener('click', () => {
+  const [tool, stamp, text, fact, tone] = OUT[b.dataset.k];
+  document.querySelectorAll('.picker button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  document.getElementById('r-tool').textContent = tool;
+  const s = document.getElementById('r-stamp'); s.textContent = stamp; s.className = `stamp ${stamp}`;
+  document.getElementById('r-text').textContent = text;
+  document.getElementById('r-fact').textContent = fact;
+  stage.dataset.tone = tone;
+}));
+
+const tool = document.getElementById('tool');
+let mode = 'side';
+const yaml = () => {
+  const name = tool.value.trim() || 'mail__send_email';
+  document.getElementById('yaml').textContent = `policies:\n  ${name}: ${mode === 'side' ? '{ sideEffect: true, maxAttemptsPerSession: 2 }' : '{ approval: true }'}`;
+};
+tool.addEventListener('input', yaml);
+document.querySelectorAll('#opts button').forEach(b => b.addEventListener('click', () => {
+  mode = b.dataset.v;
+  document.querySelectorAll('#opts button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  yaml();
+}));
+document.getElementById('copy').addEventListener('click', e => {
+  navigator.clipboard?.writeText(document.getElementById('yaml').textContent).then(() => {
+    const was = e.currentTarget.textContent; e.currentTarget.textContent = 'Copied'; setTimeout(() => (e.currentTarget.textContent = was), 1400);
+  });
+});
+
+const io = new IntersectionObserver(es => es.forEach(e => {
+  if (!e.isIntersecting) return;
+  const sec = e.target.closest('section') || e.target;
+  sec.querySelectorAll('.rise').forEach((el, i) => setTimeout(() => el.classList.add('in'), i * 70));
+  io.unobserve(e.target);
+}), { threshold: .12 });
+document.querySelectorAll('.rise').forEach(el => io.observe(el));
+</script>
+</body>
+</html>
