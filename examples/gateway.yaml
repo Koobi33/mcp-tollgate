@@ -22,6 +22,9 @@ manifest:
   lockfile: tollgate.lock.json
   onDrift: block
 
+# Show the agent where it stands after every call (calls made, limit, time): off, meta or text
+# meter: text
+
 # Uncomment to write every call to recordings/*.jsonl for `mcp-tollgate replay`:
 # recording:
 #   dir: recordings

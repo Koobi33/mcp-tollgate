@@ -51,6 +51,7 @@ const configSchema = z.object({
     .strict()
     .optional(),
   recording: z.object({ dir: z.string().min(1) }).strict().optional(),
+  meter: z.enum(['off', 'meta', 'text']).default('off'),
   manifest: z
     .object({ lockfile: z.string().min(1), onDrift: z.enum(['block', 'warn']).default('block') })
     .strict()
