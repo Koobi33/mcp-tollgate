@@ -14,6 +14,8 @@ import { loopGuardMiddleware } from './mw/loopGuard.js';
 import { approvalMiddleware } from './mw/approval.js';
 import { idempotencyMiddleware } from './mw/idempotency.js';
 import { manifestMiddleware } from './mw/manifest.js';
+import { meterMiddleware } from './mw/meter.js';
+import { footprint, formatFootprint } from './footprint.js';
 import { buildLock, diffLock, ManifestGuard, readLock, writeLock } from './manifest.js';
 import { compose, type Middleware, type SessionMiddleware } from './middleware.js';
 import { fileSink, readRecords, recordMiddleware } from './recording.js';
@@ -30,8 +32,10 @@ const SESSION_IDLE_MS = 30 * 60_000;
 export function buildMiddlewares(cfg: GatewayConfig, tracer: ReturnType<typeof initTracing>['tracer'], guard?: ManifestGuard, record?: Middleware) {
   const loop = loopGuardMiddleware({ repeatThreshold: cfg.limits.loopRepeatThreshold, maxCallsPerSession: cfg.limits.maxCallsPerSession });
   const idem = idempotencyMiddleware({ windowMs: cfg.limits.idempotencyWindowMs });
-  const stateful: SessionMiddleware[] = [loop, idem];
-  const chain: Middleware[] = [traceMiddleware(tracer), ...(record ? [record] : []), ...(guard ? [manifestMiddleware(guard)] : []), loop, approvalMiddleware(), idem];
+  const meter = cfg.meter === 'off' ? undefined : meterMiddleware({ mode: cfg.meter, maxCallsPerSession: cfg.limits.maxCallsPerSession });
+  const stateful: SessionMiddleware[] = [loop, idem, ...(meter ? [meter] : [])];
+  // The meter sits outside the recorder, so recordings and replays never contain it.
+  const chain: Middleware[] = [traceMiddleware(tracer), ...(meter ? [meter] : []), ...(record ? [record] : []), ...(guard ? [manifestMiddleware(guard)] : []), loop, approvalMiddleware(), idem];
   return { chain, forget: (id: string) => stateful.forEach((m) => m.forget(id)) };
 }
 
@@ -53,11 +57,12 @@ async function main() {
     allowPositionals: true,
   });
   const [command, ...files] = positionals;
-  const known = command === undefined || command === 'lock' || ((command === 'replay' || command === 'export-promptfoo') && files.length > 0);
+  const known = command === undefined || command === 'lock' || command === 'footprint' || ((command === 'replay' || command === 'export-promptfoo') && files.length > 0);
   if (!values.config || !known) {
     err([
       'usage: mcp-tollgate --config <gateway.yaml> [--http <port> [--host 127.0.0.1]]',
       '       mcp-tollgate lock --config <gateway.yaml>',
+      '       mcp-tollgate footprint --config <gateway.yaml>',
       '       mcp-tollgate replay <recording.jsonl>... --config <gateway.yaml> [--include-side-effects]',
       '       mcp-tollgate export-promptfoo <recording.jsonl> --config <gateway.yaml> [--out promptfooconfig.yaml] [--include-side-effects]',
     ].join('\n'));
@@ -88,6 +93,12 @@ async function main() {
   const upstreams = new UpstreamManager(cfg.upstreams);
   await upstreams.start();
   const tools = await upstreams.listTools();
+
+  if (command === 'footprint') {
+    process.stdout.write(formatFootprint(footprint(tools, 10)) + '\n');
+    await upstreams.close();
+    process.exit(0);
+  }
 
   if (command === 'lock') {
     if (!cfg.manifest) {
@@ -120,6 +131,8 @@ async function main() {
   }
 
   const tracing = initTracing(cfg.tracing);
+  const fp = footprint(tools);
+  err(`${fp.tools} tools, ~${fp.total} tokens of tool definitions in every request (${fp.upstreams.map((u) => `${u.name} ~${u.tokens}`).join(', ')}); details: mcp-tollgate footprint`);
   for (const k of unmatchedPolicies(cfg, tools.map((t) => t.name))) err(`WARNING: policy "${k}" matches no tool, so it protects nothing. Tool names look like "<upstream>__<tool>".`);
   let guard: ManifestGuard | undefined;
   if (cfg.manifest) {

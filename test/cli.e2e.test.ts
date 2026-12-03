@@ -184,4 +184,41 @@ describe('mcp-tollgate CLI (stdio)', () => {
     expect(status).toBe(1);
     expect(out).toMatch(/FAIL .*mail__send_email/);
   });
+
+  it('prints the tool-definition footprint per upstream', () => {
+    const out = execSync('node dist/cli.js footprint --config examples/gateway.yaml', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    expect(out).toMatch(/^tools\/list: \d+ tools, ~\d+ tokens in every request/);
+    expect(out).toMatch(/mail\s+\d+ tools/);
+    expect(out).toMatch(/mail__send_email/);
+  });
+
+  it('shows the model a meter in text mode, but keeps it out of recordings', async () => {
+    const { writeFileSync, readdirSync } = await import('node:fs');
+    const dir = mkdtempSync(join(tmpdir(), 'tollgate-meter-'));
+    const cfg = join(dir, 'gw.yaml');
+    writeFileSync(cfg, [
+      'upstreams:',
+      '  - name: mail',
+      '    transport: stdio',
+      '    command: node',
+      `    args: [${JSON.stringify(join(process.cwd(), 'examples/servers/mail.mjs'))}]`,
+      '    env: { MAIL_LOG: "${MAIL_LOG}" }',
+      'meter: text',
+      'limits: { maxCallsPerSession: 20 }',
+      'recording:',
+      '  dir: recordings',
+    ].join('\n'));
+    const env = { ...process.env as Record<string, string>, MAIL_LOG: join(dir, 'mail.log') };
+    const client = new Client({ name: 'e2e', version: '0' });
+    await client.connect(new StdioClientTransport({ command: 'node', args: ['dist/cli.js', '--config', cfg], env, stderr: 'ignore' }));
+    await client.callTool({ name: 'mail__list_inbox', arguments: {} });
+    const res = await client.callTool({ name: 'mail__list_inbox', arguments: { folder: 'x' } });
+    await client.close();
+    const texts = (res.content as { text: string }[]).map((c) => c.text);
+    expect(texts.at(-1)).toMatch(/^\[mcp-tollgate\] meter: call 2 of 20 in this session, \d+s since the first call$/);
+    expect(res._meta?.['mcp-tollgate']).toMatchObject({ meter: { calls: 2, maxCalls: 20 } });
+    const rec = join(dir, 'recordings', readdirSync(join(dir, 'recordings'))[0]);
+    expect(readFileSync(rec, 'utf8')).not.toMatch(/meter/);
+    expect(execSync(`node dist/cli.js replay ${rec} --config ${cfg} 2>&1`, { encoding: 'utf8', env })).toMatch(/2 passed, 0 failed/);
+  });
 });

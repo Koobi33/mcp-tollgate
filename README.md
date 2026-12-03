@@ -14,6 +14,7 @@ Other MCP gateways handle access, auth and routing. mcp-tollgate focuses on what
 - **Tool lockfile.** `mcp-tollgate lock` pins every tool's description and schema. If a server later changes one (a poisoned update or a "rug pull"), that tool is hidden from the agent and its calls are refused until a person reviews it and locks again.
 - **Record and replay.** Every call can be written to a JSONL recording. `mcp-tollgate replay` runs the recorded calls again through the same policies and fails if a tool now answers differently, so yesterday's incident becomes today's regression test.
 - **Evals from real traffic.** `mcp-tollgate export-promptfoo` turns a recording into a promptfoo eval suite.
+- **A meter and a tool bill.** The gateway can tell the agent how many calls it has made, against which limit, and for how long, so it can pace itself before it hits a refusal. `mcp-tollgate footprint` shows how many tokens your tool definitions add to every request.
 - **Traces for every call.** OpenTelemetry spans (GenAI conventions) you can send to Langfuse or any OTLP backend, with the outcome: `ok`, `error`, `duplicate` or `refused`.
 
 Every refusal is a normal tool result with `isError: true` and a readable reason, so the model can react to it.
@@ -97,6 +98,23 @@ Each recorded call becomes a promptfoo test. The bundled provider (`dist/promptf
 
 Follow [examples/langfuse](examples/langfuse/README.md), then uncomment `tracing` in `gateway.yaml`.
 
+### Give the agent a meter, see what your tools cost
+
+Add `meter: text` to the config and every tool result ends with one line like `[mcp-tollgate] meter: call 12 of 50 in this session, 3m 05s since the first call`. It states where the agent stands and never says what to do. `meter: meta` puts the same numbers only in `_meta["mcp-tollgate"].meter`, for clients that read it. The meter is added outside the recorder, so recordings and replays don't contain it.
+
+Tool definitions are sent with every model request. See how much each server costs before the agent does anything:
+
+```bash
+mcp-tollgate footprint --config gateway.yaml
+# tools/list: 2 tools, ~137 tokens in every request (estimate: 4 chars per token)
+#   mail  2 tools  ~137 tokens
+# heaviest tools:
+#   mail__send_email  ~82
+#   mail__list_inbox  ~55
+```
+
+The gateway also prints the total at startup. The count is an estimate (4 characters per token), good for comparing servers, not for billing.
+
 ## Config
 
 ```yaml
@@ -117,6 +135,7 @@ tracing:
   otlpEndpoint: http://localhost:3000/api/public/otel/v1/traces
 recording:              # optional; see "Record calls, replay them as tests"
   dir: recordings
+meter: off             # off (default), meta or text; see "Give the agent a meter"
 manifest:               # optional; see "Lock your tools"
   lockfile: tollgate.lock.json   # relative to this file
   onDrift: block        # or warn
